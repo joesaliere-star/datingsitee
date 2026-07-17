@@ -4,7 +4,7 @@ const path = require("path");
 
 const PORT = process.env.PORT || 3000;
 const WEBHOOK = process.env.SHEETS_WEBHOOK_URL || "";
-const PUBLIC = path.join(__dirname, "public");
+const PUBLIC = __dirname;
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
