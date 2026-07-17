@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>💌 Вопросник</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Handjet:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { pixel: ["Handjet", "monospace"] },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    @keyframes blink   { 50% { opacity: 0; } }
+    @keyframes pulse   { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+    @keyframes fall    { 0% { transform: translateY(-100%); } 100% { transform: translateY(100%); } }
+    @keyframes floatUp { 0% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+                         100% { opacity: 0; transform: translate(-50%, -140%) scale(.4); } }
+
+    .cursor { animation: blink 1s steps(1) infinite; }
+    .heart  { animation: pulse 1.5s ease-in-out infinite; }
+    .mcol   { animation: fall linear infinite; }
+
+    .trail {
+      position: fixed; z-index: 40; pointer-events: none;
+      transform: translate(-50%, -50%);
+      color: #ff3399; text-shadow: 0 0 10px #ff3399;
+      animation: floatUp .9s ease-out forwards;
+    }
+    .scanlines {
+      position: fixed; inset: 0; z-index: 50; pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px,
+        rgba(0,0,0,.28) 3px, rgba(0,0,0,0) 4px
+      );
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .cursor, .heart, .mcol { animation: none; }
+      .trail { display: none; }
+    }
+  </style>
+</head>
+
+<body class="bg-[#0a0a0a] min-h-screen flex items-center justify-center font-pixel overflow-hidden">
+
+  <!-- Окно-терминал -->
+  <main id="window"
+        class="relative z-10 w-full max-w-[560px] bg-black border-4 border-white px-8 sm:px-10 py-9 text-center
+               shadow-[10px_10px_0_#1a1a1a,inset_0_0_20px_rgba(255,255,255,0.05)]">
+    <div id="progress" class="flex gap-2 justify-center mb-7"></div>
+    <div id="content"></div>
+  </main>
+
+  <!-- Финал -->
+  <section id="finale"
+           class="hidden fixed inset-0 z-20 bg-[#0a0a0a] flex flex-col items-center justify-center text-center px-5 pointer-events-none">
+    <div id="neon" class="font-bold tracking-[4px] text-[#ff66aa] text-[clamp(28px,7vw,48px)] mb-4"
+         style="text-shadow:0 0 20px #ff3399,0 0 60px #ff3399,0 0 100px #ff3399;"></div>
+    <div class="heart text-[#ff3399] text-[clamp(90px,22vw,140px)]"
+         style="text-shadow:0 0 30px #ff3399,0 0 80px #ff3399,0 0 150px #ff3399;">❤️</div>
+    <div id="summary" class="mt-6 text-white font-bold tracking-wide text-[clamp(16px,4.2vw,24px)]"
+         style="text-shadow:0 0 12px #ff3399;"></div>
+  </section>
+
+  <!-- Матрица на фоне -->
+  <div id="matrix"
+       class="fixed inset-0 z-[1] flex overflow-hidden opacity-0 transition-opacity duration-500 pointer-events-none"></div>
+
+  <!-- Развёртка CRT -->
+  <div class="scanlines"></div>
+
+  <script>
+    /* ─────────── НАСТРОЙКИ ─────────── */
+    const CONFIG = {
+      submitUrl: "/api/submit", // сервер проксирует ответ в Google Apps Script (таблица + письмо)
+      questions: [
+        { id: "waiting", title: "ТЫ ЖДЁШЬ ВСТРЕЧИ?" },
+        { id: "missed",  title: "ТЫ СОСКУЧИЛАСЬ?" },
+        { id: "flowers", title: "МНЕ КУПИТЬ ЦВЕТЫ?" },
+        { id: "shave",   title: "БРИТЬСЯ НАДО?" },
+      ],
+      yes: "ДА",
+      no: "НЕТ",
+      finale: { neon: "СКОРО УВИДИМСЯ 💌" },
+    };
+
+    /* ─────────── ЛОГИКА ─────────── */
+    const state = { step: 0, answers: {} };
+    const $ = (id) => document.getElementById(id);
+    const windowEl = $("window"), contentEl = $("content"), progressEl = $("progress");
+    const finaleEl = $("finale"), matrixEl = $("matrix"), neonEl = $("neon"), summaryEl = $("summary");
+
+    const BTN_CLASS =
+      "bg-transparent text-white border-2 border-white px-7 py-3.5 font-bold text-xl sm:text-2xl " +
+      "tracking-wide cursor-pointer transition duration-150 hover:bg-white hover:text-black " +
+      "focus:outline-none focus-visible:ring-4 focus-visible:ring-[#ff3399]";
+
+    function renderProgress() {
+      progressEl.innerHTML = "";
+      CONFIG.questions.forEach((_, i) => {
+        const c = document.createElement("span");
+        c.className = "w-7 h-2.5 border-2 border-white";
+        if (i < state.step) {
+          c.style.background = "#ff3399"; c.style.borderColor = "#ff3399"; c.style.boxShadow = "0 0 8px #ff3399";
+        } else if (i === state.step) {
+          c.style.borderColor = "#ff3399"; c.style.boxShadow = "0 0 8px #ff3399";
+        }
+        progressEl.appendChild(c);
+      });
+    }
+
+    function mkBtn(label) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.className = BTN_CLASS;
+      return b;
+    }
+
+    function renderStep() {
+      renderProgress();
+      const q = CONFIG.questions[state.step];
+      contentEl.innerHTML = "";
+
+      const h = document.createElement("h1");
+      h.className = "text-white font-bold leading-tight tracking-wide text-3xl sm:text-4xl mb-8";
+      h.textContent = q.title;
+      const cur = document.createElement("span");
+      cur.className = "cursor text-[#ff3399] ml-1.5";
+      cur.textContent = "▮";
+      h.appendChild(cur);
+      contentEl.appendChild(h);
+
+      const row = document.createElement("div");
+      row.className = "flex gap-7 justify-center flex-wrap";
+
+      const yes = mkBtn(CONFIG.yes);
+      yes.addEventListener("click", () => answer(q.id, "да"));
+
+      const no = mkBtn(CONFIG.no);
+      no.classList.add("hover:scale-110"); // лёгкая «неуверенность» кнопки НЕТ
+      no.addEventListener("click", () => answer(q.id, "нет"));
+
+      row.append(yes, no);
+      contentEl.appendChild(row);
+    }
+
+    function answer(id, value) {
+      state.answers[id] = value;
+      state.step++;
+      if (state.step >= CONFIG.questions.length) finish();
+      else renderStep();
+    }
+
+    function finish() {
+      renderProgress();
+      windowEl.classList.add("hidden");
+      buildMatrix();
+      matrixEl.classList.remove("opacity-0");
+      matrixEl.classList.add("opacity-25");
+      finaleEl.classList.remove("hidden");
+
+      neonEl.textContent = CONFIG.finale.neon;
+
+      const a = state.answers;
+      const bits = [];
+      bits.push(a.flowers === "да" ? "🌹 куплю цветы" : "🌹 обойдёмся без цветов");
+      bits.push(a.shave === "да" ? "🪒 побреюсь" : "🧔 щетина остаётся");
+      summaryEl.textContent = bits.join("   ·   ");
+
+      submit(a);
+    }
+
+    function buildMatrix() {
+      matrixEl.innerHTML = "";
+      for (let i = 0; i < 20; i++) {
+        const col = document.createElement("div");
+        col.className = "mcol flex-1 text-center text-[#ff3399] leading-[1.8]";
+        col.style.animationDuration = (6 + Math.random() * 8) + "s";
+        col.style.fontSize = (12 + Math.random() * 16) + "px";
+        let txt = "";
+        for (let j = 0; j < 40; j++) txt += "ЖДУ ❤️<br>";
+        col.innerHTML = txt;
+        matrixEl.appendChild(col);
+      }
+    }
+
+    /* Шлейф сердечек за курсором */
+    let lastTrail = 0;
+    document.addEventListener("mousemove", (e) => {
+      const now = Date.now();
+      if (now - lastTrail < 60) return;
+      lastTrail = now;
+      const s = document.createElement("div");
+      s.className = "trail";
+      s.textContent = "❤";
+      s.style.left = e.clientX + "px";
+      s.style.top = e.clientY + "px";
+      s.style.fontSize = (12 + Math.random() * 10) + "px";
+      document.body.appendChild(s);
+      setTimeout(() => s.remove(), 900);
+    });
+
+    /* Отправка ответов (страница всё равно покажет финал, даже если сети нет) */
+    async function submit(a) {
+      if (!CONFIG.submitUrl) return;
+      try {
+        await fetch(CONFIG.submitUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            waiting: a.waiting || "",
+            missed:  a.missed  || "",
+            flowers: a.flowers || "",
+            shave:   a.shave   || "",
+            userAgent: navigator.userAgent,
+          }),
+        });
+      } catch (e) {
+        /* тихо игнорируем — финал показываем в любом случае */
+      }
+    }
+
+    renderStep();
+  </script>
+</body>
+</html>

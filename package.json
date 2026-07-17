@@ -1,0 +1,12 @@
+{
+  "name": "date-quiz",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Пиксельный вопросник в стиле NES-терминала (Tailwind + Handjet), с отправкой ответов на почту и в Google-таблицу.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
